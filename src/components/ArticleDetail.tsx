@@ -261,7 +261,7 @@ export default function ArticleDetail({
         </div>
 
         {/* Headline Title */}
-        <h2 className="text-3xl sm:text-4xl lg:text-5xl font-serif font-black text-slate-900 font-serif-headline leading-tight mb-6">
+        <h2 className="text-3xl sm:text-4xl lg:text-5xl font-serif font-black text-slate-900 font-serif-headline leading-tight mb-6 article-title-dynamic">
           {article.title}
         </h2>
 
@@ -303,7 +303,7 @@ export default function ArticleDetail({
           </div>
 
           {/* Article Full Body */}
-          <article className="prose prose-slate max-w-none">
+          <article className="prose prose-slate max-w-none article-content-dynamic">
             {article.content.split('\n\n').map((para, idx) => (
               <p key={idx} className="text-slate-800 leading-relaxed mb-4 font-normal" style={{ fontSize: `${fontSize}px` }}>
                 {para}
@@ -504,7 +504,7 @@ export default function ArticleDetail({
                     </span>
                   </div>
                   
-                  <p className="text-sm text-slate-700 leading-relaxed mb-3">
+                  <p className="text-sm text-slate-700 leading-relaxed mb-3 article-comment-dynamic">
                     {comm.content}
                   </p>
                   

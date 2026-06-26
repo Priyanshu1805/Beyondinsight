@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import Header from './components/Header';
 import BreakingTicker from './components/BreakingTicker';
 import HeroIntro from './components/HeroIntro';
@@ -14,6 +14,7 @@ import { Article, Category } from './types';
 import { Newspaper, Mail, Send, CheckCircle2, AlertCircle, Eye, Flame, Clock, Bookmark, Instagram, Youtube, MapPin, ExternalLink, Share2, Globe, Sparkles } from 'lucide-react';
 import { Toast, useToast } from './components/Toast';
 import { useSettings } from './hooks/useSettings';
+import { useNotificationEngine } from './hooks/useNotificationEngine';
 
 const USER_ID = 'guest_reader_2026';
 
@@ -59,12 +60,32 @@ export default function App() {
     }
   }, [settings.reduceMotion]);
 
+  // Apply Light/Dark/Spatial Theme Canvas setting
+  useEffect(() => {
+    const handleApplyTheme = () => {
+      document.documentElement.classList.remove('dark', 'spatial');
+      if (settings.theme === 'dark') {
+        document.documentElement.classList.add('dark');
+      } else if (settings.theme === 'spatial') {
+        document.documentElement.classList.add('spatial');
+      }
+    };
+
+    handleApplyTheme();
+  }, [settings.theme]);
+
   // Navigation & Filtering States
   const [activeTab, setActiveTab] = useState<'home' | 'bookmarks' | 'analytics' | 'ingestion' | 'profile' | 'settings' | 'admin'>('home');
   const [activeCategory, setActiveCategory] = useState<string | null>(() => {
     const def = localStorage.getItem('bs_default_category');
     return (def && def !== 'all') ? def : null;
   });
+
+  // Synchronize Startup landing category preference with activeCategory instantly
+  useEffect(() => {
+    const def = settings.defaultCategory;
+    setActiveCategory((def && def !== 'all') ? def : null);
+  }, [settings.defaultCategory]);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedArticle, setSelectedArticle] = useState<Article | null>(null);
   const isReading = selectedArticle !== null;
@@ -127,6 +148,83 @@ export default function App() {
     ...breakingArticles,
     ...trendingArticles.filter(t => !breakingArticles.some(b => b.id === t.id))
   ].slice(0, 8);
+
+  const filterArticleByMutedTopics = useCallback((art: Article) => {
+    if (!settings.filteredTopics || settings.filteredTopics.length === 0) return true;
+    
+    // Check if any filtered/deprioritized topic is associated with the article
+    const lowerCategory = art.categoryName?.toLowerCase() || '';
+    const lowerTags = (art.tags || []).map(t => t.toLowerCase());
+    const lowerTitle = art.title?.toLowerCase() || '';
+    const lowerContent = art.content?.toLowerCase() || '';
+    const lowerSummary = art.summary?.toLowerCase() || '';
+
+    for (const topic of settings.filteredTopics) {
+      const lowerTopic = topic.toLowerCase();
+      
+      // Direct category slug or name match
+      if (lowerCategory === lowerTopic) return false;
+      
+      // Tag match
+      if (lowerTags.includes(lowerTopic)) return false;
+
+      // Special content keyword checks to be extremely accurate
+      if (lowerTopic === 'politics') {
+        const keywords = ['politics', 'senate', 'election', 'government', 'president', 'democrat', 'republican', 'biden', 'trump', 'lawmaker', 'parliament', 'political'];
+        if (keywords.some(kw => lowerTitle.includes(kw) || lowerCategory.includes(kw))) return false;
+      }
+      if (lowerTopic === 'sports') {
+        const keywords = ['sports', 'football', 'soccer', 'basketball', 'olympics', 'fifa', 'cricket', 'nba', 'championship', 'tournament', 'match', 'score', 'stadium', 'athlete'];
+        if (keywords.some(kw => lowerTitle.includes(kw) || lowerCategory.includes(kw))) return false;
+      }
+      if (lowerTopic === 'violence') {
+        const keywords = ['violence', 'shooting', 'murder', 'war', 'attack', 'crime', 'robbery', 'bomb', 'assault', 'explosion', 'clash', 'riot', 'militant'];
+        if (keywords.some(kw => lowerTitle.includes(kw) || lowerCategory.includes(kw) || lowerSummary.includes(kw))) return false;
+      }
+      if (lowerTopic === 'celebrity') {
+        const keywords = ['celebrity', 'hollywood', 'gossip', 'popstar', 'actor', 'actress', 'influencer', 'premiere', 'red carpet', 'fame', 'singer', 'drama'];
+        if (keywords.some(kw => lowerTitle.includes(kw) || lowerCategory.includes(kw))) return false;
+      }
+      if (lowerTopic === 'finance') {
+        const keywords = ['finance', 'stocks', 'economy', 'market', 'nasdaq', 'crypto', 'bitcoin', 'investment', 'inflation', 'gdp', 'fed', 'interest rate', 'banking', 'wall street'];
+        if (keywords.some(kw => lowerTitle.includes(kw) || lowerCategory.includes(kw))) return false;
+      }
+
+      // Generic fallback title/summary check
+      if (lowerTitle.includes(lowerTopic) || lowerSummary.includes(lowerTopic)) {
+        return false;
+      }
+    }
+    return true;
+  }, [settings.filteredTopics]);
+
+  const filteredArticles = articles.filter(filterArticleByMutedTopics);
+  const filteredBreakingArticles = breakingArticles.filter(filterArticleByMutedTopics);
+  const filteredTrendingArticles = trendingArticles.filter(filterArticleByMutedTopics);
+  const filteredLiveBigArticles = liveBigArticles.filter(filterArticleByMutedTopics);
+  const filteredBookmarkedArticles = bookmarkedArticles.filter(filterArticleByMutedTopics);
+
+  // Background Notification Engine coordinator
+  useNotificationEngine({
+    breakingArticles,
+    articles,
+    currentUserEmail,
+    isLoggedIn,
+  });
+
+  // Handle click-through events from notifications to seamlessly navigate and open stories
+  useEffect(() => {
+    const onOpenArticleFromNotif = (e: CustomEvent) => {
+      const article = e.detail;
+      if (article) {
+        handleSelectArticle(article);
+        setActiveTab('home');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    };
+    window.addEventListener('beyondinsight-open-article', onOpenArticleFromNotif as EventListener);
+    return () => window.removeEventListener('beyondinsight-open-article', onOpenArticleFromNotif as EventListener);
+  }, [articles, breakingArticles]);
 
   // 1. Initial Load: Categories, Breaking News
   useEffect(() => {
@@ -327,6 +425,26 @@ export default function App() {
           onLogout={handleLogout}
           isPortalActive={isPortalActive}
           setIsPortalActive={setIsPortalActive}
+          onNotifArticleOpen={(articleId) => {
+            const article = articles.find(a => a.id === articleId)
+              || breakingArticles.find(a => a.id === articleId)
+              || trendingArticles.find(a => a.id === articleId);
+            if (article) {
+              handleSelectArticle(article);
+              setActiveTab('home');
+            } else {
+              fetch(`/api/articles/${articleId}`)
+                .then(r => {
+                  if (r.ok) return r.json();
+                  throw new Error('Not found');
+                })
+                .then(art => {
+                  handleSelectArticle(art);
+                  setActiveTab('home');
+                })
+                .catch(err => console.error('Error opening article from notification:', err));
+            }
+          }}
         />
 
         {/* Login Gating & Hyperspeed Portal Overlay */}
@@ -342,7 +460,7 @@ export default function App() {
         {/* Breaking News Ticker (Home page only) */}
         {activeTab === 'home' && !isReading && (
           <BreakingTicker
-            breakingArticles={breakingArticles}
+            breakingArticles={filteredBreakingArticles}
             onArticleClick={(art) => handleSelectArticle(art)}
             reduceMotion={settings.reduceMotion}
           />
@@ -393,7 +511,7 @@ export default function App() {
                 )}
 
                 {/* 1.15 Live High-Impact News Cards Slider */}
-                {liveBigArticles.length > 0 && !isReading && !searchQuery && !activeCategory && (
+                {filteredLiveBigArticles.length > 0 && !isReading && !searchQuery && !activeCategory && (
                   <div className="mb-10 bg-slate-100/40 border border-slate-200/60 p-5 rounded-3xl shadow-sm">
                     <div className="flex items-center justify-between mb-4">
                       <div className="flex items-center gap-2.5">
@@ -425,7 +543,7 @@ export default function App() {
                         id="live-cards-container"
                         className="flex gap-4 overflow-x-auto pb-2 scroll-smooth scrollbar-thin scrollbar-thumb-slate-200 scrollbar-track-transparent snap-x snap-mandatory"
                       >
-                        {liveBigArticles.map((art) => {
+                        {filteredLiveBigArticles.map((art) => {
                           const isBreaking = art.isBreaking;
                           const impact = art.aiAnalysis?.impactScore || 5;
                           
@@ -462,11 +580,13 @@ export default function App() {
                                   </span>
                                 </div>
 
-                                <div className="absolute top-2.5 right-2.5 z-10">
-                                  <span className="bg-amber-500 text-slate-950 text-[8px] font-mono font-black px-1.5 py-0.5 rounded shadow-sm flex items-center gap-0.5">
-                                    IMPACT: {impact}/10
-                                  </span>
-                                </div>
+                                {settings.showAiPanel && (
+                                  <div className="absolute top-2.5 right-2.5 z-10">
+                                    <span className="bg-amber-500 text-slate-950 text-[8px] font-mono font-black px-1.5 py-0.5 rounded shadow-sm flex items-center gap-0.5">
+                                      IMPACT: {impact}/10
+                                    </span>
+                                  </div>
+                                )}
 
                                 {/* Source & Publication time bottom overlay on image */}
                                 <div className="absolute bottom-2 left-3 right-3 flex justify-between items-center text-[9px] text-white font-mono font-semibold z-10">
@@ -482,10 +602,10 @@ export default function App() {
                               {/* Content area */}
                               <div className="p-3.5 flex-1 flex flex-col justify-between">
                                 <div className="min-w-0">
-                                  <h3 className="text-xs sm:text-sm font-bold text-slate-800 leading-snug line-clamp-2 group-hover:text-indigo-600 transition-colors">
+                                  <h3 className="text-xs sm:text-sm font-bold text-slate-800 leading-snug line-clamp-2 group-hover:text-indigo-600 transition-colors article-card-title-dynamic">
                                     {art.title}
                                   </h3>
-                                  <p className="text-[10px] sm:text-xs text-slate-500 mt-1 line-clamp-2 leading-relaxed">
+                                  <p className="text-[10px] sm:text-xs text-slate-500 mt-1 line-clamp-2 leading-relaxed article-card-summary-dynamic">
                                     {art.summary}
                                   </p>
                                 </div>
@@ -496,13 +616,15 @@ export default function App() {
                                     <Eye className="h-3 w-3 text-indigo-500" />
                                     {art.viewsCount || 0} views
                                   </span>
-                                  <span className={`font-bold px-1.5 py-0.5 rounded ${
-                                    art.aiAnalysis?.sentiment === 'positive' ? 'bg-emerald-50 text-emerald-600' :
-                                    art.aiAnalysis?.sentiment === 'negative' ? 'bg-red-50 text-red-600' :
-                                    'bg-slate-100 text-slate-600'
-                                  }`}>
-                                    {art.aiAnalysis?.sentiment?.toUpperCase() || 'NEUTRAL'}
-                                  </span>
+                                  {settings.showAiPanel && (
+                                    <span className={`font-bold px-1.5 py-0.5 rounded ${
+                                      art.aiAnalysis?.sentiment === 'positive' ? 'bg-emerald-50 text-emerald-600' :
+                                      art.aiAnalysis?.sentiment === 'negative' ? 'bg-red-50 text-red-600' :
+                                      'bg-slate-100 text-slate-600'
+                                    }`}>
+                                      {art.aiAnalysis?.sentiment?.toUpperCase() || 'NEUTRAL'}
+                                    </span>
+                                  )}
                                 </div>
                               </div>
                             </div>
@@ -539,7 +661,7 @@ export default function App() {
                           </p>
                         </div>
                       </div>
-                    ) : articles.length > 0 ? (
+                    ) : filteredArticles.length > 0 ? (
                       <>
                         {/* Hero Spotlight Article (Featured item) - only when on page 1 of unfiltered feed */}
                         {!activeCategory && !searchQuery && offset === 0 && (
@@ -549,9 +671,10 @@ export default function App() {
                               EDITORIAL SPOTLIGHT
                             </h2>
                             <ArticleCard
-                              article={articles[0]}
-                              onClick={() => handleSelectArticle(articles[0])}
+                              article={filteredArticles[0]}
+                              onClick={() => handleSelectArticle(filteredArticles[0])}
                               featured={true}
+                              showAiPanel={settings.showAiPanel}
                             />
                           </div>
                         )}
@@ -563,13 +686,14 @@ export default function App() {
                           </h2>
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                             {/* Skip the spotlight article if on first page unfiltered feed */}
-                            {articles
+                            {filteredArticles
                               .filter((_, idx) => !(!activeCategory && !searchQuery && offset === 0 && idx === 0))
                               .map((art) => (
                                 <div key={art.id}>
                                   <ArticleCard
                                     article={art}
                                     onClick={() => handleSelectArticle(art)}
+                                    showAiPanel={settings.showAiPanel}
                                   />
                                 </div>
                               ))}
@@ -577,7 +701,7 @@ export default function App() {
                         </div>
 
                         {/* Load More Trigger */}
-                        {articles.length < totalCount && (
+                        {filteredArticles.length < totalCount && (
                           <div className="flex justify-center mt-6">
                             <button
                               onClick={handleLoadMore}
@@ -717,9 +841,9 @@ export default function App() {
                         Trending Stories
                       </h3>
 
-                      {trendingArticles.length > 0 ? (
+                      {filteredTrendingArticles.length > 0 ? (
                         <div className="flex flex-col gap-4">
-                          {trendingArticles.map((art, idx) => (
+                          {filteredTrendingArticles.map((art, idx) => (
                             <div
                               key={art.id}
                               onClick={() => handleSelectArticle(art)}
@@ -839,20 +963,21 @@ export default function App() {
               <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
                 <div className="mb-8">
                   <h2 className="text-2xl sm:text-3xl font-serif font-bold text-slate-900 font-serif-headline">
-                    Saved Bookmarks ({bookmarkedArticles.length})
+                    Saved Bookmarks ({filteredBookmarkedArticles.length})
                   </h2>
                   <p className="text-sm text-slate-500 mt-1">
                     Your reading list is persisted securely in our structural database layers.
                   </p>
                 </div>
 
-                {bookmarkedArticles.length > 0 ? (
+                {filteredBookmarkedArticles.length > 0 ? (
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                    {bookmarkedArticles.map((art) => (
+                    {filteredBookmarkedArticles.map((art) => (
                       <div key={art.id}>
                         <ArticleCard
                           article={art}
                           onClick={() => handleSelectArticle(art)}
+                          showAiPanel={settings.showAiPanel}
                         />
                       </div>
                     ))}
@@ -908,6 +1033,7 @@ export default function App() {
                 // Reload page to reset all states
                 window.location.reload();
               }}
+              onArticleClick={handleSelectArticle}
             />
           )}
 

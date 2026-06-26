@@ -1,10 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { 
   Bell, Palette, Layers, Globe, ShieldAlert, Info, 
-  ArrowLeft, Check, Moon, Sun, Monitor, AlertCircle 
+  ArrowLeft, Check, Moon, Sun, Monitor, AlertCircle,
+  Clock, ChevronDown, ChevronUp, Trash2, Bookmark 
 } from 'lucide-react';
 import { Category } from '../types';
 import { AppSettings } from '../hooks/useSettings';
+import { requestNotificationPermission } from '../utils/notifications';
 
 interface SettingsProps {
   currentUserEmail: string | null;
@@ -12,9 +14,10 @@ interface SettingsProps {
   updateSetting: <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => void;
   onClose: () => void;
   onClearAllData: () => void;
+  onArticleClick?: (article: any) => void; // Added for timeline item click-through
 }
 
-type SettingsSection = 'notifications' | 'appearance' | 'feed' | 'language' | 'privacy' | 'about';
+type SettingsSection = 'notifications' | 'appearance' | 'feed' | 'language' | 'privacy' | 'history' | 'about';
 
 export default function Settings({
   currentUserEmail,
@@ -22,12 +25,19 @@ export default function Settings({
   updateSetting,
   onClose,
   onClearAllData,
+  onArticleClick,
 }: SettingsProps) {
   const [activeSection, setActiveSection] = useState<SettingsSection>('notifications');
   const [categories, setCategories] = useState<Category[]>([]);
   const [saveToast, setSaveToast] = useState<string | null>(null);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [clearSuccess, setClearSuccess] = useState(false);
+
+  // Reading history details inside Settings
+  const [readHistoryArticles, setReadHistoryArticles] = useState<{ article: any; readAt: string }[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [showAllHistory, setShowAllHistory] = useState(false);
+  const [showClearHistoryConfirm, setShowClearHistoryConfirm] = useState(false);
 
   // Fetch categories on load for default category dropdown
   useEffect(() => {
@@ -36,6 +46,69 @@ export default function Settings({
       .then(data => setCategories(data))
       .catch(err => console.error('Error fetching categories in settings:', err));
   }, []);
+
+  // Load full reading history details on active tab change to 'history'
+  useEffect(() => {
+    if (activeSection !== 'history') return;
+
+    async function loadHistory() {
+      setHistoryLoading(true);
+      try {
+        const historyLog: { id: string; readAt: string }[] = JSON.parse(
+          localStorage.getItem('beyondinsight_read_history') || '[]'
+        );
+
+        if (historyLog.length === 0) {
+          setReadHistoryArticles([]);
+          return;
+        }
+
+        const fetchPromises = historyLog.map(async (item) => {
+          try {
+            const artRes = await fetch(`/api/articles/${item.id}`);
+            if (artRes.ok) {
+              const artData = await artRes.json();
+              return { article: artData, readAt: item.readAt };
+            }
+          } catch (e) {
+            console.error(`Error fetching history article ${item.id}:`, e);
+          }
+          return null;
+        });
+
+        const fetchedHistory = await Promise.all(fetchPromises);
+        setReadHistoryArticles(
+          fetchedHistory.filter((item): item is { article: any; readAt: string } => item !== null)
+        );
+      } catch (err) {
+        console.error('Failed to load history inside settings:', err);
+      } finally {
+        setHistoryLoading(false);
+      }
+    }
+
+    loadHistory();
+  }, [activeSection]);
+
+  const handleClearHistoryLog = () => {
+    localStorage.removeItem('beyondinsight_read_history');
+    setReadHistoryArticles([]);
+    setShowClearHistoryConfirm(false);
+  };
+
+  const getRelativeTime = (dateString: string): string => {
+    const now = new Date();
+    const past = new Date(dateString);
+    const diffMs = now.getTime() - past.getTime();
+    if (isNaN(diffMs) || diffMs < 0) return 'Just now';
+    const diffMins = Math.floor(diffMs / 60000);
+    if (diffMins < 1) return 'Just now';
+    if (diffMins < 60) return `${diffMins}m ago`;
+    const diffHours = Math.floor(diffMins / 60);
+    if (diffHours < 24) return `${diffHours}h ago`;
+    const diffDays = Math.floor(diffHours / 24);
+    return `${diffDays}d ago`;
+  };
 
   // Helper to trigger save feedback toast
   const triggerSaveToast = (settingName: string) => {
@@ -50,6 +123,17 @@ export default function Settings({
   const handleUpdate = <K extends keyof AppSettings>(key: K, value: AppSettings[K], displayName: string) => {
     updateSetting(key, value);
     triggerSaveToast(displayName);
+  };
+
+  // Connect notification toggles to browser permissions request
+  const handleNotifToggle = async (key: 'notifBreaking' | 'notifTrending' | 'notifNewsletter' | 'notifComments', val: boolean, displayName: string) => {
+    if (val) {
+      const granted = await requestNotificationPermission();
+      if (!granted) {
+        alert('Please enable desktop notification permissions in your browser preferences to receive real-time updates.');
+      }
+    }
+    handleUpdate(key, val, displayName);
   };
 
   // Toggle topics inside multi-select content filter
@@ -191,6 +275,18 @@ export default function Settings({
             </button>
 
             <button
+              onClick={() => setActiveSection('history')}
+              className={`flex items-center gap-2.5 px-4 py-2.5 text-xs font-mono font-bold uppercase rounded-xl transition w-full shrink-0 text-left cursor-pointer ${
+                activeSection === 'history'
+                  ? 'bg-rose-50 text-rose-700 border border-rose-100'
+                  : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+              }`}
+            >
+              <Clock className="h-4 w-4 shrink-0" />
+              Reading History
+            </button>
+
+            <button
               onClick={() => setActiveSection('about')}
               className={`flex items-center gap-2.5 px-4 py-2.5 text-xs font-mono font-bold uppercase rounded-xl transition w-full shrink-0 text-left cursor-pointer ${
                 activeSection === 'about'
@@ -219,25 +315,25 @@ export default function Settings({
               <div className="space-y-2">
                 <ToggleSwitch
                   checked={settings.notifBreaking}
-                  onChange={(val) => handleUpdate('notifBreaking', val, 'Breaking Alerts')}
+                  onChange={(val) => handleNotifToggle('notifBreaking', val, 'Breaking Alerts')}
                   label="Breaking News Flash Alerts"
                   desc="GET IMMEDIATE POPUP NOTIFICATIONS WHEN AN HISTORIC IMPACT STORY IS PUBLISHED"
                 />
                 <ToggleSwitch
                   checked={settings.notifTrending}
-                  onChange={(val) => handleUpdate('notifTrending', val, 'Trending Digests')}
+                  onChange={(val) => handleNotifToggle('notifTrending', val, 'Trending Digests')}
                   label="Daily Trending Stories Digest"
                   desc="A CONCISE NOON SUMMARY OF THE MOST POPULAR READS WORLDWIDE"
                 />
                 <ToggleSwitch
                   checked={settings.notifNewsletter}
-                  onChange={(val) => handleUpdate('notifNewsletter', val, 'Newsletter Subscription')}
+                  onChange={(val) => handleNotifToggle('notifNewsletter', val, 'Newsletter Subscription')}
                   label="Morning Bulletin Subscription"
                   desc="DAILY AI-CURATED INTEL DELIVERED DIRECTLY TO YOUR VERIFIED INBOX"
                 />
                 <ToggleSwitch
                   checked={settings.notifComments}
-                  onChange={(val) => handleUpdate('notifComments', val, 'Comment Replies')}
+                  onChange={(val) => handleNotifToggle('notifComments', val, 'Comment Replies')}
                   label="Comment Thread Interaction Alert"
                   desc="GET NOTIFIED THE MOMENT A READER OR MODERATOR REPLIES TO YOUR COMMENT"
                 />
@@ -254,28 +350,39 @@ export default function Settings({
                 <h4 className="text-xs font-mono uppercase tracking-widest text-slate-400 mb-3 font-bold">Portal Aesthetic Canvas</h4>
                 <div className="grid grid-cols-3 gap-3">
                   <button
-                    className="flex flex-col items-center gap-2 p-4 border rounded-xl transition duration-200 cursor-pointer border-rose-600 bg-rose-50/20 text-rose-700 font-bold"
+                    onClick={() => handleUpdate('theme', 'light', 'Light Theme')}
+                    className={`flex flex-col items-center gap-2 p-4 border rounded-xl transition duration-200 cursor-pointer ${
+                      settings.theme === 'light'
+                        ? 'border-rose-600 bg-rose-50/20 text-rose-700 font-bold shadow-sm'
+                        : 'border-slate-200 hover:bg-slate-50 text-slate-500'
+                    }`}
                   >
                     <Sun className="h-5 w-5" />
                     <span className="text-[10px] font-mono uppercase tracking-wide">Light</span>
                   </button>
 
                   <button
-                    disabled
-                    className="flex flex-col items-center gap-2 p-4 border border-slate-100 rounded-xl bg-slate-50/50 text-slate-300 relative cursor-not-allowed group"
+                    onClick={() => handleUpdate('theme', 'dark', 'Dark Theme')}
+                    className={`flex flex-col items-center gap-2 p-4 border rounded-xl transition duration-200 cursor-pointer ${
+                      settings.theme === 'dark'
+                        ? 'border-rose-600 bg-rose-50/20 text-rose-700 font-bold shadow-sm'
+                        : 'border-slate-200 hover:bg-slate-50 text-slate-500'
+                    }`}
                   >
                     <Moon className="h-5 w-5" />
                     <span className="text-[10px] font-mono uppercase tracking-wide">Dark</span>
-                    <span className="absolute top-1 right-1 text-[7px] font-black font-mono px-1 py-0.5 rounded bg-slate-900 text-white tracking-widest uppercase">SOON</span>
                   </button>
 
                   <button
-                    disabled
-                    className="flex flex-col items-center gap-2 p-4 border border-slate-100 rounded-xl bg-slate-50/50 text-slate-300 relative cursor-not-allowed"
+                    onClick={() => handleUpdate('theme', 'spatial', 'Spatial Theme')}
+                    className={`flex flex-col items-center gap-2 p-4 border rounded-xl transition duration-200 cursor-pointer ${
+                      settings.theme === 'spatial'
+                        ? 'border-indigo-600 bg-indigo-50/20 text-indigo-700 font-bold shadow-sm'
+                        : 'border-slate-200 hover:bg-slate-50 text-slate-500'
+                    }`}
                   >
-                    <Monitor className="h-5 w-5" />
-                    <span className="text-[10px] font-mono uppercase tracking-wide">System</span>
-                    <span className="absolute top-1 right-1 text-[7px] font-black font-mono px-1 py-0.5 rounded bg-slate-900 text-white tracking-widest uppercase">SOON</span>
+                    <Layers className="h-5 w-5" />
+                    <span className="text-[10px] font-mono uppercase tracking-wide">Spatial</span>
                   </button>
                 </div>
               </div>
@@ -357,26 +464,6 @@ export default function Settings({
                     <option key={cat.id} value={cat.slug}>{cat.name.toUpperCase()}</option>
                   ))}
                 </select>
-              </div>
-
-              {/* Articles per page layout scale */}
-              <div>
-                <h4 className="text-xs font-mono uppercase tracking-widest text-slate-400 mb-3 font-bold">Articles Per Feed Fetch</h4>
-                <div className="flex gap-4">
-                  {[6, 9, 12].map((count) => (
-                    <label key={count} className="flex items-center gap-2 cursor-pointer bg-slate-50 hover:bg-slate-100/80 px-4 py-2.5 border border-slate-200 rounded-xl flex-1 justify-center transition">
-                      <input
-                        type="radio"
-                        name="per_page"
-                        value={count}
-                        checked={settings.articlesPerPage === count}
-                        onChange={(e) => handleUpdate('articlesPerPage', Number(e.target.value), 'Articles Count')}
-                        className="accent-rose-600 cursor-pointer"
-                      />
-                      <span className="text-xs font-mono font-bold uppercase tracking-wider text-slate-700">{count} ITEMS</span>
-                    </label>
-                  ))}
-                </div>
               </div>
 
               {/* Show AI Analysis panel toggle */}
@@ -542,6 +629,137 @@ export default function Settings({
                 )}
               </div>
 
+            </div>
+          )}
+
+          {/* Section: Reading History Timeline */}
+          {activeSection === 'history' && (
+            <div className="bg-white border border-slate-200/80 rounded-2xl p-6 shadow-sm animate-fade-in space-y-6">
+              <div className="flex items-center justify-between pb-4 border-b border-slate-100">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">Your Reading History Timeline</h3>
+                  <p className="text-xs text-slate-400 mt-0.5">Explore your historical trails and recently read digital news developments.</p>
+                </div>
+                <span className="text-[10px] font-mono bg-indigo-50 border border-indigo-100 text-indigo-700 px-3 py-1 rounded-full font-bold">
+                  {readHistoryArticles.length} LOGGED ITEMS
+                </span>
+              </div>
+
+              {/* Toggle switch inside history for direct control! */}
+              <div className="bg-slate-50 p-4 rounded-xl border border-slate-100">
+                <ToggleSwitch
+                  checked={settings.trackHistory}
+                  onChange={(val) => handleUpdate('trackHistory', val, 'Reading History Tracking')}
+                  label="Keep Local Log of My Reading History"
+                  desc="ALLOW BEYOND INSIGHT TO COMPILE A LOCAL TIMELINE CHART OF RECENTLY READ DEVELOPMENTS"
+                />
+              </div>
+
+              {historyLoading ? (
+                <div className="py-12 flex flex-col items-center justify-center gap-2">
+                  <div className="w-6 h-6 border-2 border-slate-900 border-t-transparent rounded-full animate-spin" />
+                  <p className="text-xs text-slate-400 font-mono">Decompressing history log...</p>
+                </div>
+              ) : readHistoryArticles.length === 0 ? (
+                <div className="py-12 text-center border-2 border-dashed border-slate-100 rounded-xl bg-slate-50/50">
+                  <Clock className="h-8 w-8 text-slate-300 mx-auto stroke-1 mb-2" />
+                  <p className="text-xs text-slate-500 font-bold">No reading history yet</p>
+                  <p className="text-[10px] text-slate-400 font-mono mt-0.5 uppercase">START READING NEWS ARTICLES ON BEYOND INSIGHT TO POPULATE THIS TIMELINE</p>
+                </div>
+              ) : (
+                <div className="space-y-6">
+                  {/* Timeline Render */}
+                  <div className="relative pl-4 border-l-2 border-slate-100 space-y-5">
+                    {(showAllHistory ? readHistoryArticles : readHistoryArticles.slice(0, 10)).map((item, idx) => (
+                      <div key={idx} className="relative group">
+                        {/* timeline bullet */}
+                        <div className="absolute -left-[21px] top-1.5 w-2.5 h-2.5 rounded-full bg-slate-300 group-hover:bg-rose-600 transition-colors border border-white" />
+                        
+                        <div className="flex gap-3.5 items-start">
+                          <img
+                            src={item.article.coverImage}
+                            alt={item.article.title}
+                            referrerPolicy="no-referrer"
+                            className="w-10 h-10 object-cover rounded-lg bg-slate-100 shrink-0 border border-slate-100"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                              <span className="bg-slate-100 text-slate-600 text-[8px] font-mono font-bold px-1.5 py-0.5 rounded uppercase">
+                                {item.article.categoryName}
+                              </span>
+                              <span className="text-[9px] font-mono text-slate-400 font-semibold uppercase ml-auto">
+                                {getRelativeTime(item.readAt)}
+                              </span>
+                            </div>
+                            <h4 
+                              onClick={() => {
+                                onArticleClick?.(item.article);
+                                onClose(); // Close settings when user decides to navigate to an article to read it!
+                              }}
+                              className="text-xs font-bold text-slate-800 leading-snug line-clamp-1 mt-1 cursor-pointer hover:text-rose-600 transition-colors"
+                            >
+                              {item.article.title}
+                            </h4>
+                            <p className="text-[9px] text-slate-400 font-mono mt-0.5">{item.article.sourceName} • {new Date(item.article.publishedAt).toLocaleDateString()}</p>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {readHistoryArticles.length > 10 && (
+                    <button
+                      onClick={() => setShowAllHistory(!showAllHistory)}
+                      className="flex items-center gap-1 text-[10px] font-mono font-black text-rose-600 hover:text-rose-800 uppercase tracking-widest pt-2 cursor-pointer"
+                    >
+                      {showAllHistory ? (
+                        <>
+                          <ChevronUp className="h-4 w-4" />
+                          Show Less
+                        </>
+                      ) : (
+                        <>
+                          <ChevronDown className="h-4 w-4" />
+                          Show More ({readHistoryArticles.length - 10} more logs)
+                        </>
+                      )}
+                    </button>
+                  )}
+
+                  {/* Clear Timeline Option */}
+                  <div className="pt-4 border-t border-slate-100 flex items-center justify-between">
+                    <div>
+                      <p className="text-xs font-bold text-slate-800">Clear Reading History</p>
+                      <p className="text-[9px] text-slate-400 font-mono uppercase">ERASE RECENT STORY LOGS PERMANENTLY FROM YOUR LOCAL DEVICE</p>
+                    </div>
+
+                    {showClearHistoryConfirm ? (
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] font-mono text-red-500 font-bold animate-pulse">FLUSH TIMELINE?</span>
+                        <button
+                          onClick={handleClearHistoryLog}
+                          className="bg-red-600 hover:bg-red-700 text-white text-[10px] font-mono font-bold uppercase px-3 py-1.5 rounded-lg cursor-pointer animate-fade-in"
+                        >
+                          Confirm
+                        </button>
+                        <button
+                          onClick={() => setShowClearHistoryConfirm(false)}
+                          className="bg-slate-100 hover:bg-slate-200 text-slate-600 text-[10px] font-mono font-bold uppercase px-3 py-1.5 rounded-lg cursor-pointer"
+                        >
+                          Abort
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        onClick={() => setShowClearHistoryConfirm(true)}
+                        className="border border-red-200 hover:border-red-300 bg-red-50 text-red-600 text-[10px] font-mono font-bold uppercase px-4 py-2 rounded-xl cursor-pointer hover:bg-red-100 transition animate-fade-in"
+                      >
+                        Clear History Log
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   User, Mail, Calendar, Eye, Bookmark, MessageSquare, 
   Tag, Clock, Edit3, Trash2, ArrowLeft, LogOut, Check, 
-  ChevronDown, ChevronUp, Shield, Sparkles 
+  ChevronDown, ChevronUp, Shield, Sparkles, Upload 
 } from 'lucide-react';
 import { Article, Category } from '../types';
+import AvatarDisplay from './AvatarDisplay';
 
 interface UserProfileProps {
   currentUserEmail: string;
@@ -34,22 +35,26 @@ export default function UserProfile({
   const [loading, setLoading] = useState(true);
   const [categories, setCategories] = useState<Category[]>([]);
   const [bookmarkedArticles, setBookmarkedArticles] = useState<Article[]>([]);
-  const [readHistoryArticles, setReadHistoryArticles] = useState<{ article: Article; readAt: string }[]>([]);
   
-  // History list limits
-  const [showAllHistory, setShowAllHistory] = useState(false);
+  // Drag-and-drop file upload states
+  const [dragActive, setDragActive] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Edit Profile Mode state
   const [isEditing, setIsEditing] = useState(false);
   const [editName, setEditName] = useState('');
   const [editBio, setEditBio] = useState('');
   const [editColor, setEditColor] = useState('red');
+  const [editType, setEditType] = useState('gradient');
+  const [editCustomUrl, setEditCustomUrl] = useState('');
   const [saveSuccess, setSaveSuccess] = useState(false);
 
   // Profile fields read from LocalStorage
   const [displayName, setDisplayName] = useState('');
   const [bio, setBio] = useState('');
   const [avatarColor, setAvatarColor] = useState('red');
+  const [avatarType, setAvatarType] = useState('gradient');
+  const [customAvatarUrl, setCustomAvatarUrl] = useState('');
   const [joinedAt, setJoinedAt] = useState('');
   const [followedCategories, setFollowedCategories] = useState<string[]>([]);
   const [articlesReadCount, setArticlesReadCount] = useState(0);
@@ -71,15 +76,21 @@ export default function UserProfile({
     const savedName = localStorage.getItem('beyondinsight_display_name') || defaultName;
     const savedBio = localStorage.getItem('beyondinsight_bio') || 'Passionate reader exploring deep global analytics and live stories on Beyond Insight.';
     const savedColor = localStorage.getItem('beyondinsight_avatar_color') || 'red';
+    const savedType = localStorage.getItem('beyondinsight_avatar_type') || 'gradient';
+    const savedCustomUrl = localStorage.getItem('beyondinsight_custom_avatar_url') || '';
 
     setDisplayName(savedName);
     setBio(savedBio);
     setAvatarColor(savedColor);
+    setAvatarType(savedType);
+    setCustomAvatarUrl(savedCustomUrl);
 
     // Initial edit states
     setEditName(savedName);
     setEditBio(savedBio);
     setEditColor(savedColor);
+    setEditType(savedType);
+    setEditCustomUrl(savedCustomUrl);
 
     // Followed categories
     const followed = JSON.parse(localStorage.getItem('beyondinsight_followed_categories') || '[]');
@@ -93,11 +104,11 @@ export default function UserProfile({
     setCommentsPostedCount(commentsCount);
 
     // Load full profile details from APIs
-    loadProfileData();
+    loadProfileData(savedName);
   }, [currentUserEmail]);
 
-  // Fetch bookmarks & categories & build timeline
-  const loadProfileData = async () => {
+  // Fetch bookmarks & categories & comments count
+  const loadProfileData = async (nameToUse?: string) => {
     setLoading(true);
     try {
       // 1. Fetch categories
@@ -108,37 +119,21 @@ export default function UserProfile({
         setCategories(catData);
       }
 
-      // 2. Fetch bookmarks
-      const bookmarkRes = await fetch('/api/bookmarks/guest_reader_2026');
+      // 2. Fetch bookmarks for the real logged-in user!
+      const bookmarkRes = await fetch(`/api/bookmarks/${encodeURIComponent(currentUserEmail)}`);
       let bookmarks: Article[] = [];
       if (bookmarkRes.ok) {
         bookmarks = await bookmarkRes.json();
         setBookmarkedArticles(bookmarks);
       }
 
-      // 3. Fetch read history details
-      const historyLog: { id: string; readAt: string }[] = JSON.parse(
-        localStorage.getItem('beyondinsight_read_history') || '[]'
-      );
-
-      if (historyLog.length > 0) {
-        const fetchPromises = historyLog.map(async (item) => {
-          try {
-            const artRes = await fetch(`/api/articles/${item.id}`);
-            if (artRes.ok) {
-              const artData = await artRes.json();
-              return { article: artData, readAt: item.readAt };
-            }
-          } catch (e) {
-            console.error(`Error fetching history article ${item.id}:`, e);
-          }
-          return null;
-        });
-
-        const fetchedHistory = await Promise.all(fetchPromises);
-        setReadHistoryArticles(
-          fetchedHistory.filter((item): item is { article: Article; readAt: string } => item !== null)
-        );
+      // 3. Fetch real comment count from the server!
+      const targetName = nameToUse || displayName || currentUserEmail.split('@')[0];
+      const commentsRes = await fetch(`/api/comments/user/${encodeURIComponent(targetName)}/count`);
+      if (commentsRes.ok) {
+        const commData = await commentsRes.json();
+        setCommentsPostedCount(commData.count);
+        localStorage.setItem('beyondinsight_comments_posted', String(commData.count));
       }
     } catch (err) {
       console.error('Failed to load full profile data:', err);
@@ -152,16 +147,69 @@ export default function UserProfile({
     localStorage.setItem('beyondinsight_display_name', editName);
     localStorage.setItem('beyondinsight_bio', editBio);
     localStorage.setItem('beyondinsight_avatar_color', editColor);
+    localStorage.setItem('beyondinsight_avatar_type', editType);
+    localStorage.setItem('beyondinsight_custom_avatar_url', editCustomUrl);
 
     setDisplayName(editName);
     setBio(editBio);
     setAvatarColor(editColor);
+    setAvatarType(editType);
+    setCustomAvatarUrl(editCustomUrl);
 
     setSaveSuccess(true);
+    
+    // Reload comments count and stats with the new display name
+    loadProfileData(editName);
+
     setTimeout(() => {
       setSaveSuccess(false);
       setIsEditing(false);
     }, 1200);
+  };
+
+  // File processing and Drag-and-Drop helpers
+  const processFile = (file: File) => {
+    if (file.size > 2 * 1024 * 1024) {
+      alert('File size exceeds the 2MB limit. Please upload a smaller image.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const base64 = reader.result as string;
+      setEditCustomUrl(base64);
+      setEditType('custom');
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      processFile(file);
+    }
+  };
+
+  const handleDrag = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.type === "dragenter" || e.type === "dragover") {
+      setDragActive(true);
+    } else if (e.type === "dragleave") {
+      setDragActive(false);
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragActive(false);
+    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+      processFile(e.dataTransfer.files[0]);
+    }
+  };
+
+  const triggerFileSelect = () => {
+    fileInputRef.current?.click();
   };
 
   // Follow/unfollow category toggle
@@ -174,29 +222,6 @@ export default function UserProfile({
     }
     setFollowedCategories(updated);
     localStorage.setItem('beyondinsight_followed_categories', JSON.stringify(updated));
-  };
-
-  // Clear reading history
-  const [showClearConfirm, setShowClearConfirm] = useState(false);
-  const handleClearHistory = () => {
-    localStorage.removeItem('beyondinsight_read_history');
-    setReadHistoryArticles([]);
-    setShowClearConfirm(false);
-  };
-
-  // Relative time helper
-  const getRelativeTime = (dateString: string): string => {
-    const now = new Date();
-    const past = new Date(dateString);
-    const diffMs = now.getTime() - past.getTime();
-    if (isNaN(diffMs) || diffMs < 0) return 'Just now';
-    const diffMins = Math.floor(diffMs / 60000);
-    if (diffMins < 1) return 'Just now';
-    if (diffMins < 60) return `${diffMins}m ago`;
-    const diffHours = Math.floor(diffMins / 60);
-    if (diffHours < 24) return `${diffHours}h ago`;
-    const diffDays = Math.floor(diffHours / 24);
-    return `${diffDays}d ago`;
   };
 
   // Favorite Category calculation (most frequent category name from bookmarked articles)
@@ -220,7 +245,6 @@ export default function UserProfile({
   };
 
   const initials = currentUserEmail ? currentUserEmail.charAt(0).toUpperCase() : 'B';
-  const displayHistory = showAllHistory ? readHistoryArticles : readHistoryArticles.slice(0, 10);
 
   return (
     <div id="user-profile-section" className="max-w-3xl mx-auto px-4 py-8">
@@ -287,24 +311,118 @@ export default function UserProfile({
 
                 <div>
                   <label className="block text-[10px] font-mono font-bold text-slate-500 uppercase tracking-wider mb-2">
-                    Avatar Theme Gradient Preset
+                    Avatar Style & Personalization
                   </label>
-                  <div className="grid grid-cols-6 gap-2">
-                    {Object.keys(AVATAR_GRADIENTS).map((colorKey) => (
-                      <button
-                        key={colorKey}
-                        type="button"
-                        onClick={() => setEditColor(colorKey)}
-                        className={`h-10 rounded-xl ${AVATAR_GRADIENTS[colorKey]} relative flex items-center justify-center transition-all duration-200 hover:scale-105 cursor-pointer shadow-sm`}
-                      >
-                        {editColor === colorKey && (
-                          <div className="absolute inset-0 border-2 border-slate-950 rounded-xl flex items-center justify-center bg-black/10">
-                            <Check className="h-5 w-5 text-white" />
-                          </div>
-                        )}
-                      </button>
-                    ))}
+                  
+                  {/* Selector Tabs */}
+                  <div className="flex bg-slate-100 p-1 rounded-xl mb-4 text-xs font-semibold text-slate-600">
+                    <button
+                      type="button"
+                      onClick={() => setEditType('animated_male')}
+                      className={`flex-1 py-1.5 rounded-lg transition-all ${editType === 'animated_male' ? 'bg-white text-slate-900 shadow-sm' : 'hover:text-slate-900'}`}
+                    >
+                      Male Avatar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditType('animated_female')}
+                      className={`flex-1 py-1.5 rounded-lg transition-all ${editType === 'animated_female' ? 'bg-white text-slate-900 shadow-sm' : 'hover:text-slate-900'}`}
+                    >
+                      Female Avatar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditType('custom')}
+                      className={`flex-1 py-1.5 rounded-lg transition-all ${editType === 'custom' ? 'bg-white text-slate-900 shadow-sm' : 'hover:text-slate-900'}`}
+                    >
+                      Custom Upload
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditType('gradient')}
+                      className={`flex-1 py-1.5 rounded-lg transition-all ${editType === 'gradient' ? 'bg-white text-slate-900 shadow-sm' : 'hover:text-slate-900'}`}
+                    >
+                      Gradient Colors
+                    </button>
                   </div>
+
+                  {/* Tab contents */}
+                  {editType === 'animated_male' && (
+                    <div className="flex items-center gap-4 bg-slate-50 p-4 rounded-2xl border border-slate-100">
+                      <AvatarDisplay type="animated_male" initials={initials} className="w-16 h-16 rounded-xl shrink-0" />
+                      <div>
+                        <p className="text-xs font-bold text-slate-800">Animated Male Reader</p>
+                        <p className="text-[10px] text-slate-500 mt-0.5">Subtle head movement, breathing, blinking eyes, and designer reader glasses.</p>
+                      </div>
+                    </div>
+                  )}
+
+                  {editType === 'animated_female' && (
+                    <div className="flex items-center gap-4 bg-slate-50 p-4 rounded-2xl border border-slate-100">
+                      <AvatarDisplay type="animated_female" initials={initials} className="w-16 h-16 rounded-xl shrink-0" />
+                      <div>
+                        <p className="text-xs font-bold text-slate-800">Animated Female Reader</p>
+                        <p className="text-[10px] text-slate-500 mt-0.5">Bobbing hair animation, golden necklace, glowing glasses, blushing cheeks, and a warm smile.</p>
+                      </div>
+                    </div>
+                  )}
+
+                  {editType === 'custom' && (
+                    <div 
+                      onDragEnter={handleDrag}
+                      onDragOver={handleDrag}
+                      onDragLeave={handleDrag}
+                      onDrop={handleDrop}
+                      onClick={triggerFileSelect}
+                      className={`border-2 border-dashed rounded-2xl p-6 text-center cursor-pointer transition-all duration-200 ${
+                        dragActive 
+                          ? 'border-rose-500 bg-rose-50/40' 
+                          : editCustomUrl 
+                            ? 'border-emerald-300 bg-emerald-50/20' 
+                            : 'border-slate-200 hover:border-slate-300 bg-slate-50'
+                      }`}
+                    >
+                      <input 
+                        type="file" 
+                        ref={fileInputRef}
+                        onChange={handleFileChange}
+                        accept="image/*"
+                        className="hidden" 
+                      />
+                      {editCustomUrl ? (
+                        <div className="flex flex-col items-center gap-2">
+                          <AvatarDisplay type="custom" customUrl={editCustomUrl} initials={initials} className="w-16 h-16 rounded-xl shadow-md" />
+                          <p className="text-xs font-bold text-slate-800">Image successfully processed!</p>
+                          <p className="text-[10px] text-slate-400">Click or drag & drop a new photo to replace it (max 2MB).</p>
+                        </div>
+                      ) : (
+                        <div className="flex flex-col items-center gap-2 text-slate-500">
+                          <Upload className="h-6 w-6 text-slate-400 animate-bounce" />
+                          <p className="text-xs font-bold text-slate-700">Drag & drop your profile image here</p>
+                          <p className="text-[10px] text-slate-400">or click to browse your personal device gallery (JPG, PNG, WebP)</p>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {editType === 'gradient' && (
+                    <div className="grid grid-cols-6 gap-2">
+                      {Object.keys(AVATAR_GRADIENTS).map((colorKey) => (
+                        <button
+                          key={colorKey}
+                          type="button"
+                          onClick={() => setEditColor(colorKey)}
+                          className={`h-10 rounded-xl ${AVATAR_GRADIENTS[colorKey]} relative flex items-center justify-center transition-all duration-200 hover:scale-105 cursor-pointer shadow-sm`}
+                        >
+                          {editColor === colorKey && (
+                            <div className="absolute inset-0 border-2 border-slate-950 rounded-xl flex items-center justify-center bg-black/10">
+                              <Check className="h-5 w-5 text-white" />
+                            </div>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-3 pt-3 border-t border-slate-100">
@@ -327,6 +445,8 @@ export default function UserProfile({
                       setEditName(displayName);
                       setEditBio(bio);
                       setEditColor(avatarColor);
+                      setEditType(avatarType);
+                      setEditCustomUrl(customAvatarUrl);
                       setIsEditing(false);
                     }}
                     className="bg-slate-100 text-slate-500 text-xs font-mono font-bold uppercase tracking-wider px-5 py-2.5 rounded-xl hover:bg-slate-200 transition duration-200 cursor-pointer"
@@ -343,9 +463,13 @@ export default function UserProfile({
               
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6 relative z-10">
                 <div className="flex items-center gap-4.5">
-                  <div className={`w-16 h-16 sm:w-20 sm:h-20 rounded-2xl ${AVATAR_GRADIENTS[avatarColor] || AVATAR_GRADIENTS.red} flex items-center justify-center text-white text-3xl font-black shadow-lg shadow-black/30 font-serif`}>
-                    {initials}
-                  </div>
+                  <AvatarDisplay 
+                    type={avatarType} 
+                    customUrl={customAvatarUrl} 
+                    gradientColor={avatarColor} 
+                    initials={initials} 
+                    className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl shadow-lg shadow-black/30 shrink-0" 
+                  />
                   <div>
                     <div className="flex items-center gap-2">
                       <h2 className="text-xl sm:text-2xl font-black font-serif-headline tracking-tight">
@@ -522,120 +646,12 @@ export default function UserProfile({
             )}
           </div>
 
-          {/* Section 3: Reading History Timeline */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-xs font-mono uppercase tracking-widest text-slate-400 flex items-center gap-1.5">
-                <Clock className="h-4 w-4 text-indigo-500" />
-                Your Reading History Timeline
-              </h3>
-              <span className="text-[10px] font-mono text-slate-400 uppercase font-semibold">
-                {readHistoryArticles.length} STORIES LOGGED
-              </span>
-            </div>
-
-            {readHistoryArticles.length === 0 ? (
-              <div className="py-8 text-center border-2 border-dashed border-slate-100 rounded-xl">
-                <Clock className="h-8 w-8 text-slate-300 mx-auto stroke-1" />
-                <p className="text-xs text-slate-400 font-mono mt-2">No reading history yet. Start reading articles on Beyond Insight!</p>
-              </div>
-            ) : (
-              <div className="relative pl-4 border-l-2 border-slate-100 space-y-6">
-                {displayHistory.map((item, idx) => (
-                  <div key={idx} className="relative group">
-                    {/* timeline bullet */}
-                    <div className="absolute -left-[21px] top-1.5 w-2.5 h-2.5 rounded-full bg-slate-300 group-hover:bg-rose-600 transition-colors border border-white" />
-                    
-                    <div className="flex gap-3.5 items-start">
-                      <img
-                        src={item.article.coverImage}
-                        alt={item.article.title}
-                        referrerPolicy="no-referrer"
-                        className="w-10 h-10 object-cover rounded-lg bg-slate-100 shrink-0 border border-slate-100"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <span className="bg-slate-100 text-slate-600 text-[8px] font-mono font-bold px-1.5 py-0.5 rounded uppercase">
-                            {item.article.categoryName}
-                          </span>
-                          <span className="text-[9px] font-mono text-slate-400 font-semibold uppercase ml-auto">
-                            {getRelativeTime(item.readAt)}
-                          </span>
-                        </div>
-                        <h4 
-                          onClick={() => onArticleClick?.(item.article)}
-                          className="text-xs font-bold text-slate-800 leading-snug line-clamp-1 mt-1 cursor-pointer hover:text-rose-600 transition-colors"
-                        >
-                          {item.article.title}
-                        </h4>
-                        <p className="text-[9px] text-slate-400 font-mono mt-0.5">{item.article.sourceName} • {new Date(item.article.publishedAt).toLocaleDateString()}</p>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-
-                {readHistoryArticles.length > 10 && (
-                  <button
-                    onClick={() => setShowAllHistory(!showAllHistory)}
-                    className="flex items-center gap-1 text-[10px] font-mono font-black text-rose-600 hover:text-rose-800 uppercase tracking-widest pt-2 cursor-pointer"
-                  >
-                    {showAllHistory ? (
-                      <>
-                        <ChevronUp className="h-4 w-4" />
-                        Show Less
-                      </>
-                    ) : (
-                      <>
-                        <ChevronDown className="h-4 w-4" />
-                        Show More ({readHistoryArticles.length - 10} more logs)
-                      </>
-                    )}
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-
           {/* Section 7: Danger Zone */}
           <div className="bg-rose-50/40 border border-rose-100 rounded-2xl p-6">
             <h4 className="text-[10px] font-mono font-black uppercase tracking-widest text-rose-600 mb-4 flex items-center gap-1.5">
               ⚠️ Sensitive Account & Policy Actions
             </h4>
             
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-              <div>
-                <p className="text-xs font-bold text-slate-800">Clear Cache & Local Footprint</p>
-                <p className="text-[10px] text-slate-400 font-mono mt-0.5">ERASES HISTORY LOGS, COMMENT COUNTS, AND THEME SELECTIONS LOCALLY</p>
-              </div>
-
-              {showClearConfirm ? (
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-mono text-red-500 font-black animate-pulse">CONFIRM FLUSH?</span>
-                  <button
-                    onClick={handleClearHistory}
-                    className="bg-red-600 text-white text-[10px] font-mono font-bold uppercase px-3 py-1.5 rounded-lg hover:bg-red-700 cursor-pointer"
-                  >
-                    Yes, Flush
-                  </button>
-                  <button
-                    onClick={() => setShowClearConfirm(false)}
-                    className="bg-slate-200 text-slate-600 text-[10px] font-mono font-bold uppercase px-3 py-1.5 rounded-lg hover:bg-slate-300 cursor-pointer"
-                  >
-                    No
-                  </button>
-                </div>
-              ) : (
-                <button
-                  onClick={() => setShowClearConfirm(true)}
-                  className="border border-red-200 hover:border-red-300 bg-red-50 hover:bg-red-100 text-red-600 text-[10px] font-mono font-bold uppercase px-4 py-2 rounded-xl transition duration-200 cursor-pointer"
-                >
-                  Clear History Log
-                </button>
-              )}
-            </div>
-
-            <div className="border-t border-rose-100/60 my-4" />
-
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
               <div>
                 <p className="text-xs font-bold text-slate-800">Terminate Active Platform Session</p>

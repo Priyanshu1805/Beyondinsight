@@ -5,9 +5,10 @@ interface ArticleCardProps {
   article: Article;
   onClick: () => void;
   featured?: boolean;
+  showAiPanel?: boolean;
 }
 
-export default function ArticleCard({ article, onClick, featured = false }: ArticleCardProps) {
+export default function ArticleCard({ article, onClick, featured = false, showAiPanel = true }: ArticleCardProps) {
   // Format dates nicely
   const formatTimeAgo = (dateStr: string) => {
     try {
@@ -108,12 +109,12 @@ export default function ArticleCard({ article, onClick, featured = false }: Arti
             </div>
 
             {/* Title */}
-            <h3 className="text-2xl sm:text-3xl font-serif font-bold text-slate-900 group-hover:text-slate-950 leading-tight mb-4 font-serif-headline">
+            <h3 className="text-2xl sm:text-3xl font-serif font-bold text-slate-900 group-hover:text-slate-950 leading-tight mb-4 font-serif-headline article-card-title-dynamic">
               {article.title}
             </h3>
 
             {/* Bullet summary */}
-            <p className="text-slate-600 text-sm leading-relaxed mb-6 font-normal">
+            <p className="text-slate-600 text-sm leading-relaxed mb-6 font-normal article-card-summary-dynamic">
               {article.summary}
             </p>
 
@@ -131,13 +132,13 @@ export default function ArticleCard({ article, onClick, featured = false }: Arti
           <div className="pt-6 border-t border-slate-100 flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               {/* Sentiment */}
-              {article.aiAnalysis?.sentiment && (
+              {showAiPanel && article.aiAnalysis?.sentiment && (
                 <span className={`text-[10px] font-bold uppercase border px-2 py-0.5 rounded ${getSentimentColors(article.aiAnalysis.sentiment)}`}>
                   {article.aiAnalysis.sentiment} sentiment
                 </span>
               )}
               {/* Impact */}
-              {article.aiAnalysis?.impactScore && (
+              {showAiPanel && article.aiAnalysis?.impactScore && (
                 <span className={`text-[10px] font-bold uppercase border px-2 py-0.5 rounded flex items-center gap-1 ${getImpactColors(article.aiAnalysis.impactScore)}`}>
                   Impact: {article.aiAnalysis.impactScore}/10
                 </span>
@@ -214,12 +215,12 @@ export default function ArticleCard({ article, onClick, featured = false }: Arti
           </div>
 
           {/* Headline */}
-          <h4 className="text-base font-serif font-bold text-slate-900 leading-tight group-hover:text-slate-950 mb-2 font-serif-headline line-clamp-3">
+          <h4 className="text-base font-serif font-bold text-slate-900 leading-tight group-hover:text-slate-950 mb-2 font-serif-headline line-clamp-3 article-card-title-dynamic">
             {article.title}
           </h4>
 
           {/* Excerpt */}
-          <p className="text-slate-500 text-xs leading-relaxed mb-4 line-clamp-2">
+          <p className="text-slate-500 text-xs leading-relaxed mb-4 line-clamp-2 article-card-summary-dynamic">
             {article.summary}
           </p>
         </div>
@@ -227,12 +228,16 @@ export default function ArticleCard({ article, onClick, featured = false }: Arti
         {/* Footnote Stats */}
         <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
           {/* Sentiment Badge */}
-          {article.aiAnalysis?.sentiment ? (
-            <span className={`text-[9px] font-bold uppercase border px-1.5 py-0.5 rounded ${getSentimentColors(article.aiAnalysis.sentiment)}`}>
-              {article.aiAnalysis.sentiment}
-            </span>
+          {showAiPanel ? (
+            article.aiAnalysis?.sentiment ? (
+              <span className={`text-[9px] font-bold uppercase border px-1.5 py-0.5 rounded ${getSentimentColors(article.aiAnalysis.sentiment)}`}>
+                {article.aiAnalysis.sentiment}
+              </span>
+            ) : (
+              <span className="text-[9px] text-slate-400">Analysis pending</span>
+            )
           ) : (
-            <span className="text-[9px] text-slate-400">Analysis pending</span>
+            <span className="text-[9px] text-slate-400">Review complete</span>
           )}
 
           {/* Views Count */}

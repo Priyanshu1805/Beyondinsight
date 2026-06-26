@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Newspaper, Search, Bookmark, BarChart3, Database, Sparkles, Wifi, User, LogOut, ChevronDown, CheckCircle, Shield, Settings } from 'lucide-react';
 import { Category } from '../types';
+import NotificationCenter from './NotificationCenter';
 
 interface HeaderProps {
   categories: Category[];
@@ -15,6 +16,7 @@ interface HeaderProps {
   onLogout?: () => void;
   isPortalActive?: boolean;
   setIsPortalActive?: (active: boolean) => void;
+  onNotifArticleOpen?: (articleId: string) => void;
 }
 
 const ADMIN_EMAIL = (import.meta as any).env?.VITE_ADMIN_EMAIL || 'factflow1819@gmail.com';
@@ -31,7 +33,8 @@ export default function Header({
   currentUserEmail,
   onLogout,
   isPortalActive,
-  setIsPortalActive
+  setIsPortalActive,
+  onNotifArticleOpen
 }: HeaderProps) {
   const [scrolled, setScrolled] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -197,6 +200,11 @@ export default function Header({
               </button>
             )}
           </div>
+
+          {/* 🔔 Premium Notification Center Dropdown */}
+          {isLoggedIn && (
+            <NotificationCenter onArticleOpen={onNotifArticleOpen} />
+          )}
 
           {/* Compact Profile Dropdown */}
           {isLoggedIn && (

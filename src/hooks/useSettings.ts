@@ -15,6 +15,7 @@ export interface AppSettings {
   timeFormat: '12hr' | '24hr';
   dateFormat: 'relative' | 'dd-mm-yyyy' | 'mm-dd-yyyy';
   trackHistory: boolean;
+  theme: 'light' | 'dark' | 'spatial';
 }
 
 const DEFAULTS: AppSettings = {
@@ -32,6 +33,7 @@ const DEFAULTS: AppSettings = {
   timeFormat: '12hr',
   dateFormat: 'relative',
   trackHistory: true,
+  theme: 'light',
 };
 
 function loadSettings(): AppSettings {
@@ -51,6 +53,7 @@ function loadSettings(): AppSettings {
     timeFormat: (localStorage.getItem('bs_time_format') as AppSettings['timeFormat']) || s.timeFormat,
     dateFormat: (localStorage.getItem('bs_date_format') as AppSettings['dateFormat']) || s.dateFormat,
     trackHistory: localStorage.getItem('bs_track_history') !== 'false',
+    theme: (localStorage.getItem('bs_theme') as AppSettings['theme']) || s.theme,
   };
 }
 
@@ -74,6 +77,7 @@ export function useSettings() {
       timeFormat: 'bs_time_format',
       dateFormat: 'bs_date_format',
       trackHistory: 'bs_track_history',
+      theme: 'bs_theme',
     };
 
     const lsValue = Array.isArray(value) ? JSON.stringify(value) : String(value);
