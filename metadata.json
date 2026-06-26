@@ -1,0 +1,6 @@
+{
+  "name": "Beyond Insight",
+  "description": "Beyond Insight | Digital News - Your daily pulse of global and India news with real-time RSS feed ingestion, AI categorization, and premium live analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
